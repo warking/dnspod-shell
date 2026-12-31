@@ -185,10 +185,44 @@ arLanIp6() {
     lanIps="$lanIps|(^100::)"                           # RFC6666
     lanIps="$lanIps|(^2001:2:0?:)"                      # RFC5180
     lanIps="$lanIps|(^2001:[dD][bB]8:)"                 # RFC3849
-    lanIps="$lanIps|(^[fF][cdCD][0-9a-fA-F]{2}:)"       # RFC4193 Unique local addresses
+    lanIps="$lanIps|(^[fF][cdCD][0-9a-fA-F][0-9a-fA-F]:)" # RFC4193 Unique local addresses
     lanIps="$lanIps|(^[fF][eE][8-9a-bA-B][0-9a-fA-F]:)" # RFC4291 Link-local addresses
 
     echo $lanIps
+
+}
+
+# Select a global address from one Linux interface and optionally its route source.
+
+arLinuxIp6() {
+
+    ip -o -6 addr show dev "$1" scope global | awk -v lanIps="$(arLanIp6)" -v src="${2:-}" '
+        $3 == "inet6" {
+            addr = $4
+            sub(/\/.*/, "", addr)
+            if (addr ~ lanIps || addr !~ /^[0-9a-fA-F:]+$/) next
+
+            flags = $0 " "
+            if (flags ~ / (deprecated|tentative|dadfailed) /) {
+                if (addr == src) src = ""
+                next
+            }
+
+            # mngtmpaddr marks the template used to generate temporary addresses.
+            if (flags ~ / (temporary|secondary) /) rank = (addr == src ? 5 : 6)
+            else if (addr == src) rank = 0
+            else if (flags ~ / home /) rank = 1
+            else if (flags !~ / dynamic /) rank = 2
+            else if (flags ~ / mngtmpaddr /) rank = 3
+            else rank = 4
+
+            if (!best || rank < bestRank) {
+                best = addr
+                bestRank = rank
+            }
+        }
+        END { print (best ? best : src) }
+    '
 
 }
 
@@ -201,7 +235,13 @@ arWanIp6() {
 
     case $(uname) in
         'Linux')
-            hostIp=$(ip -o -6 route get 100::1 | grep -oE 'src [0-9a-fA-F:]+' | awk '{print $2}' | grep -Ev "$lanIps")
+            local route dev
+            route=$(ip -o -6 route get 100::1)
+            dev=$(echo "$route" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i+1); exit}}')
+            hostIp=$(echo "$route" | grep -oE 'src [0-9a-fA-F:]+' | awk '{print $2}' | grep -Ev "$lanIps")
+            if [ -n "$dev" ]; then
+                hostIp=$(arLinuxIp6 "$dev" "$hostIp")
+            fi
         ;;
     esac
 
@@ -229,25 +269,10 @@ arWanIp6() {
 arDevIp6() {
 
     local hostIp
-    local lanIps=$(arLanIp6)
 
     case $(uname) in
         'Linux')
-            # Try obtain home address (a speical permanent address for mobile devices)
-            hostIp=$(ip -o -6 addr show dev $1 scope global home | grep -oE 'inet6 [0-9a-fA-F:]+' | awk '{print $2}' | grep -Ev "$lanIps")
-            if [ -z "$hostIp" ]; then # Try obtain permanent address
-                hostIp=$(ip -o -6 addr show dev $1 scope global permanent | grep -oE 'inet6 [0-9a-fA-F:]+' | awk '{print $2}' | grep -Ev "$lanIps")
-            fi
-            if [ -z "$hostIp" ]; then # Try obtain non-deprecated primary (non-temporary) non-mngtmpaddr (mngtmpaddr is template for temporary address creation) address then
-                hostIp=$(ip -o -6 addr show dev $1 scope global -deprecated primary | grep -v mngtmpaddr | grep -oE 'inet6 [0-9a-fA-F:]+' | awk '{print $2}' | grep -Ev "$lanIps")
-            fi
-            if [ -z "$hostIp" ]; then # Try obtain non-deprecated primary address then
-                hostIp=$(ip -o -6 addr show dev $1 scope global -deprecated primary | grep -oE 'inet6 [0-9a-fA-F:]+' | awk '{print $2}' | grep -Ev "$lanIps")
-            fi
-            if [ -z "$hostIp" ]; then # Try obtain non-deprecated address any at last
-                hostIp=$(ip -o -6 addr show dev $1 scope global -deprecated | grep -oE 'inet6 [0-9a-fA-F:]+' | awk '{print $2}' | grep -Ev "$lanIps")
-            fi
-            hostIp=$(echo "$hostIp" | head -n 1) # Fetch at most one address
+            hostIp=$(arLinuxIp6 "$1")
         ;;
     esac
 

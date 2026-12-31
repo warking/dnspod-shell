@@ -3,7 +3,7 @@
 基于 DNSPod 用户 API 实现的纯 Shell 动态域名客户端。
 
 - IPv4 优先适配网卡地址，无法获得合法外网地址则从*第三方*接口获取地址，依然失败则使用`DNSPod`接口自动更新
-- IPv6 优先适配网卡地址，无法获得合法外网地址则从*第三方*接口获取地址，依然失败则退出
+- Linux 下 IPv6 默认从出口网卡选择可用的非临时公网地址（包括 `mngtmpaddr` 地址），仅在没有可用的非临时地址时使用临时地址。自动获取失败时从*第三方*接口获取地址，依然失败则退出
 - IP地址接口项目源码参见 https://github.com/rehiy/docker-geoip-api
 
 **官方DDNS接口已支持设置IPv6，如有兼容问题请使用`v6.1`分支版本**
@@ -28,6 +28,8 @@ Updating Record value
 ```
 
 ### 小提示
+
+- 如需限定 IPv6 地址来源，可指定网卡，例如 `arDdnsCheck "test.org" "subdomain6" 6 ppp0`。指定网卡没有可用公网地址时跳过更新，不查询第三方接口。
 
 - 如需单文件运行，参考`ddnspod.sh`中的配置项，添加到`ardnspod`底部，直接运行`ardnspod`即可
 
